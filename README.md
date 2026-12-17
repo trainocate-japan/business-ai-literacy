@@ -6,4 +6,4 @@ https://trainocate-japan.github.io/business-ai-literacy/
 
 | 教材 | URL |
 | --- | --- |
-| k-means法（k平均法）収束デモ | https://trainocate-japan.github.io/business-ai-literacy/k_means.html |
+| デモ：k-means法によるクラスタリングの流れ | https://trainocate-japan.github.io/business-ai-literacy/k_means.html |

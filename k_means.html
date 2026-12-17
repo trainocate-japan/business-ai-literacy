@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>k-means法 収束デモ</title>
+  <title>デモ：k-means法によるクラスタリングの流れ</title>
   <style>
     /* クリーンでミニマルな白ベースのデザイン */
     body {
@@ -17,7 +17,7 @@
     }
     .container {
       width: 100%;
-      max-width: 600px;
+      max-width: 640px;
     }
     h1 {
       font-size: 1.3rem;
@@ -26,7 +26,36 @@
     .desc {
       font-size: 0.9rem;
       color: #666;
-      margin: 0 0 16px;
+      margin: 0 0 14px;
+    }
+    /* スライドの4ステップを並べた進行表示 */
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .step {
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 0.75rem;
+      line-height: 1.35;
+      color: #64748b;
+      background: #f8fafc;
+    }
+    .step b {
+      display: block;
+      font-size: 0.8rem;
+      color: #334155;
+    }
+    .step.active {
+      border-color: #ea580c;
+      background: #fff7ed;
+      color: #7c2d12;
+    }
+    .step.active b {
+      color: #c2410c;
     }
     .controls {
       display: flex;
@@ -66,6 +95,7 @@
       border: 1px solid #e2e8f0;
       border-radius: 6px;
       margin-bottom: 12px;
+      min-height: 1.4em;
     }
     canvas {
       width: 100%;
@@ -75,32 +105,45 @@
       border-radius: 8px;
       background: #fff;
     }
+    .legend {
+      font-size: 0.8rem;
+      color: #666;
+      margin-top: 8px;
+    }
   </style>
 </head>
 <body>
   <div class="container">
-    <h1>k-means法（k平均法）収束デモ</h1>
-    <p class="desc">「点の割り当て」と「重心の移動」を繰り返し、クラスタが収束する様子を確認できます。</p>
+    <h1>デモ：k-means法によるクラスタリングの流れ</h1>
+    <p class="desc">「セントロイドの選出」→「クラスタ化」→「セントロイドの移動」を、所属するクラスタが変わらなくなる（収束する）まで繰り返します。</p>
+
+    <div class="steps">
+      <div class="step" id="step1"><b>ステップ1</b>セントロイドの選出</div>
+      <div class="step" id="step2"><b>ステップ2</b>クラスタ化</div>
+      <div class="step" id="step3"><b>ステップ3</b>セントロイドの移動</div>
+      <div class="step" id="step4"><b>ステップ4</b>収束するまで繰り返す</div>
+    </div>
 
     <div class="controls">
       <label>
         クラスタ数 k:
         <select id="kSelect">
-          <option value="2">2</option>
-          <option value="3" selected>3</option>
+          <option value="2" selected>2</option>
+          <option value="3">3</option>
           <option value="4">4</option>
           <option value="5">5</option>
         </select>
       </label>
-      <button id="stepBtn" class="primary">1ステップ進める</button>
+      <button id="stepBtn" class="primary">次のステップへ</button>
       <button id="autoBtn">自動実行</button>
       <button id="resetBtn">リセット</button>
     </div>
 
-    <div id="status" class="status">初期状態：「1ステップ進める」または「自動実行」を押してください。</div>
+    <div id="status" class="status"></div>
 
     <!-- 論理サイズ 600x400 のキャンバス（CSSで画面幅に合わせて縮小表示） -->
     <canvas id="canvas" width="600" height="400"></canvas>
+    <p class="legend">★ セントロイド　☆ 移動前のセントロイド　○ まだクラスタに所属していないデータ</p>
   </div>
 
   <script>
@@ -111,144 +154,168 @@
     const autoBtn = document.getElementById('autoBtn');
     const resetBtn = document.getElementById('resetBtn');
     const statusEl = document.getElementById('status');
+    const stepEls = [1, 2, 3, 4].map(n => document.getElementById('step' + n));
 
-    // クラスタごとのカラーパレット（最大5色）
-    const COLORS = ['#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6'];
-    const NUM_POINTS = 150;
+    // クラスタごとの色（k=2 のときはスライドと同じ青・赤）
+    const COLORS = ['#1d6fd8', '#e11d1d', '#10b981', '#f59e0b', '#8b5cf6'];
+    const NUM_POINTS = 120;
 
-    let points = [];     // データ点: { x, y, cluster }
-    let centroids = [];  // 重心: { x, y, history: [{ x, y }] }
-    let phase = 'assign'; // 'assign'（割り当て） -> 'update'（重心移動） -> 'done'（収束）
-    let iteration = 0;
+    let points = [];      // データ: { x, y, cluster }
+    let centroids = [];   // セントロイド: { x, y, prev: {x, y} | null }
+    // 'select'（ステップ1） -> 'assign'（ステップ2） -> 'move'（ステップ3） -> 'assign' ... -> 'done'
+    let phase = 'select';
+    let round = 0;        // 何回目のクラスタ化か（2回目以降がステップ4の繰り返し）
     let timer = null;
 
-    // 2点間の距離の2乗（比較用なので平方根は省略）
     function distSq(a, b) {
       return (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
     }
 
-    // 初期化：データ点と初期重心を生成
+    // 進行表示のハイライト
+    function highlight(...nums) {
+      stepEls.forEach((el, i) => el.classList.toggle('active', nums.includes(i + 1)));
+    }
+
+    // 初期化：データだけを配置（セントロイドはまだ無い）
     function reset() {
       stopAuto();
       const k = Number(kSelect.value);
       const w = canvas.width;
       const h = canvas.height;
-      const pad = 50;
+      const pad = 60;
 
-      // 分かりやすいように、ランダムな塊（ガウス分布風）をいくつか作る
+      // 分かりやすいように、いくつかの塊（ガウス分布風）を作る
       points = [];
-      const blobCount = k;
-      const blobs = Array.from({ length: blobCount }, () => ({
+      const blobs = Array.from({ length: k }, () => ({
         x: pad + Math.random() * (w - pad * 2),
         y: pad + Math.random() * (h - pad * 2)
       }));
-
       for (let i = 0; i < NUM_POINTS; i++) {
-        const b = blobs[i % blobCount];
-        // 乱数を2つ足して中心に集まりやすくする
-        const rx = (Math.random() + Math.random() - 1) * 75;
-        const ry = (Math.random() + Math.random() - 1) * 75;
+        const b = blobs[i % k];
+        const rx = (Math.random() + Math.random() - 1) * 80;
+        const ry = (Math.random() + Math.random() - 1) * 80;
         points.push({
           x: Math.min(w - 15, Math.max(15, b.x + rx)),
           y: Math.min(h - 15, Math.max(15, b.y + ry)),
-          cluster: -1 // 未割り当て
+          cluster: -1
         });
       }
 
-      // 初期重心はキャンバス内にランダム配置
-      centroids = Array.from({ length: k }, () => {
-        const x = pad + Math.random() * (w - pad * 2);
-        const y = pad + Math.random() * (h - pad * 2);
-        return { x, y, history: [{ x, y }] };
-      });
-
-      phase = 'assign';
-      iteration = 0;
+      centroids = [];
+      phase = 'select';
+      round = 0;
       stepBtn.disabled = false;
       autoBtn.disabled = false;
-      statusEl.textContent = `初期状態（k=${k}）：次は「フェーズ1：各点を最も近い重心に割り当て」を実行します。`;
+      highlight();
+      statusEl.textContent = `準備完了（k=${k}）：「次のステップへ」でステップ1から始めます。`;
       draw();
     }
 
-    // 1ステップ実行（割り当てと重心移動を交互に行う）
     function step() {
       if (phase === 'done') return;
+      const k = Number(kSelect.value);
 
-      if (phase === 'assign') {
-        // フェーズ1：各データ点を最も近い重心に割り当てる
-        iteration++;
+      if (phase === 'select') {
+        // ステップ1：k個のセントロイドをランダムに選出
+        const w = canvas.width;
+        const h = canvas.height;
+        const pad = 40;
+        // どのデータも所属しないセントロイドができると流れが見えないため、
+        // 全セントロイドに1つ以上のデータが所属する配置になるまで選び直す
+        for (let tries = 0; tries < 200; tries++) {
+          centroids = Array.from({ length: k }, () => ({
+            x: pad + Math.random() * (w - pad * 2),
+            y: pad + Math.random() * (h - pad * 2),
+            prev: null
+          }));
+          const counts = new Array(k).fill(0);
+          for (const p of points) {
+            let best = 0;
+            centroids.forEach((c, i) => {
+              if (distSq(p, c) < distSq(p, centroids[best])) best = i;
+            });
+            counts[best]++;
+          }
+          if (counts.every(n => n > 0)) break;
+        }
+        phase = 'assign';
+        highlight(1);
+        statusEl.textContent = `ステップ1：k=${k}個のセントロイド（★）をランダムに選出しました。`;
+
+      } else if (phase === 'assign') {
+        // ステップ2：各データを最も近いセントロイドのクラスタに所属させる
+        round++;
         let changed = false;
-
         for (const p of points) {
-          let bestIdx = 0;
+          let best = 0;
           let bestDist = Infinity;
           centroids.forEach((c, i) => {
             const d = distSq(p, c);
             if (d < bestDist) {
               bestDist = d;
-              bestIdx = i;
+              best = i;
             }
           });
-          if (p.cluster !== bestIdx) {
-            p.cluster = bestIdx;
+          if (p.cluster !== best) {
+            p.cluster = best;
             changed = true;
           }
         }
+        centroids.forEach(c => { c.prev = null; });
 
         if (!changed) {
           finish();
         } else {
-          phase = 'update';
-          statusEl.textContent = `反復 ${iteration} [フェーズ1]：各点を最も近い重心に割り当てました。次は重心を移動します。`;
+          phase = 'move';
+          if (round === 1) {
+            highlight(2);
+            statusEl.textContent = 'ステップ2：各データを、最も近いセントロイドのクラスタに所属させました。';
+          } else {
+            highlight(2, 4);
+            statusEl.textContent = `ステップ4（繰り返し${round - 1}回目）→ ステップ2：移動後のセントロイドで、所属するクラスタを決め直しました。`;
+          }
         }
-      } else if (phase === 'update') {
-        // フェーズ2：各クラスタの平均位置に重心を移動する
-        let moved = false;
 
+      } else if (phase === 'move') {
+        // ステップ3：セントロイドを各クラスタの重心に移動
         centroids.forEach((c, i) => {
           const group = points.filter(p => p.cluster === i);
+          c.prev = { x: c.x, y: c.y };
           if (group.length === 0) return;
-
-          const nx = group.reduce((sum, p) => sum + p.x, 0) / group.length;
-          const ny = group.reduce((sum, p) => sum + p.y, 0) / group.length;
-
-          if (Math.hypot(nx - c.x, ny - c.y) > 0.5) {
-            c.x = nx;
-            c.y = ny;
-            c.history.push({ x: nx, y: ny });
-            moved = true;
-          }
+          c.x = group.reduce((s, p) => s + p.x, 0) / group.length;
+          c.y = group.reduce((s, p) => s + p.y, 0) / group.length;
         });
-
-        if (!moved) {
-          finish();
+        phase = 'assign';
+        if (round === 1) {
+          highlight(3);
+          statusEl.textContent = 'ステップ3：セントロイドを各クラスタの重心に移動しました（☆→★）。';
         } else {
-          phase = 'assign';
-          statusEl.textContent = `反復 ${iteration} [フェーズ2]：各クラスタの平均位置へ重心を移動しました。`;
+          highlight(3, 4);
+          statusEl.textContent = `ステップ4（繰り返し${round - 1}回目）→ ステップ3：セントロイドを新しい重心に移動しました（☆→★）。`;
         }
       }
 
       draw();
     }
 
-    // 収束時の処理
+    // 収束：所属するクラスタが1つも変わらなかった
     function finish() {
       phase = 'done';
       stopAuto();
       stepBtn.disabled = true;
       autoBtn.disabled = true;
-      statusEl.textContent = `収束しました！（反復回数: ${iteration}回）`;
+      highlight(4);
+      statusEl.textContent = `収束しました！所属するクラスタが変わらなくなったので終了です（クラスタ化 ${round} 回目で確認）。`;
     }
 
-    // 自動実行の切り替え
     function toggleAuto() {
       if (timer) {
         stopAuto();
       } else {
         autoBtn.textContent = '停止';
-        step(); // 押した直後に1ステップ進める
+        step();
         if (phase !== 'done') {
-          timer = setInterval(step, 600);
+          timer = setInterval(step, 900);
         }
       }
     }
@@ -261,85 +328,106 @@
       autoBtn.textContent = '自動実行';
     }
 
-    // キャンバスへの描画
+    // 星形のパスを作る
+    function starPath(x, y, r) {
+      const inner = r * 0.45;
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const rad = i % 2 === 0 ? r : inner;
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        const px = x + rad * Math.cos(a);
+        const py = y + rad * Math.sin(a);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    }
+
     function draw() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      // 1. データ点と重心を結ぶ薄い線
-      ctx.lineWidth = 1;
+      // 1. データとセントロイドを結ぶ線
+      ctx.lineWidth = 1.2;
       for (const p of points) {
         if (p.cluster === -1) continue;
         const c = centroids[p.cluster];
-        ctx.strokeStyle = COLORS[p.cluster] + '26'; // 透明度付き
+        ctx.strokeStyle = COLORS[p.cluster] + '66';
         ctx.beginPath();
         ctx.moveTo(p.x, p.y);
         ctx.lineTo(c.x, c.y);
         ctx.stroke();
       }
 
-      // 2. 重心の移動軌跡（破線）
-      ctx.save();
-      ctx.setLineDash([4, 4]);
-      ctx.lineWidth = 2;
-      centroids.forEach((c, i) => {
-        if (c.history.length < 2) return;
-        ctx.strokeStyle = COLORS[i];
-        ctx.beginPath();
-        ctx.moveTo(c.history[0].x, c.history[0].y);
-        for (let j = 1; j < c.history.length; j++) {
-          ctx.lineTo(c.history[j].x, c.history[j].y);
-        }
-        ctx.stroke();
-      });
-      ctx.restore();
-
-      // 3. データ点の描画
+      // 2. データ
       for (const p of points) {
-        ctx.fillStyle = p.cluster === -1 ? '#94a3b8' : COLORS[p.cluster];
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
+        if (p.cluster === -1) {
+          ctx.fillStyle = '#fff';
+          ctx.fill();
+          ctx.strokeStyle = '#475569';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = COLORS[p.cluster];
+          ctx.fill();
+        }
       }
 
-      // 4. 重心（セントロイド）の描画：大きな丸（白枠＋黒枠）＋中央に×印
+      // 3. 移動前のセントロイド（☆）と移動の矢印（点線）
       centroids.forEach((c, i) => {
-        // 外側の黒枠
-        ctx.beginPath();
-        ctx.arc(c.x, c.y, 11, 0, Math.PI * 2);
-        ctx.fillStyle = '#111';
-        ctx.fill();
+        if (!c.prev) return;
+        const dx = c.x - c.prev.x;
+        const dy = c.y - c.prev.y;
+        const len = Math.hypot(dx, dy);
 
-        // 白枠
-        ctx.beginPath();
-        ctx.arc(c.x, c.y, 9.5, 0, Math.PI * 2);
+        ctx.strokeStyle = COLORS[i];
+        ctx.lineWidth = 1.5;
+        starPath(c.prev.x, c.prev.y, 11);
         ctx.fillStyle = '#fff';
         ctx.fill();
+        ctx.stroke();
 
-        // クラスタ色の丸
-        ctx.beginPath();
-        ctx.arc(c.x, c.y, 7.5, 0, Math.PI * 2);
+        if (len > 30) {
+          const ux = dx / len;
+          const uy = dy / len;
+          const sx = c.prev.x + ux * 14;
+          const sy = c.prev.y + uy * 14;
+          const ex = c.x - ux * 16;
+          const ey = c.y - uy * 16;
+          ctx.save();
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+          ctx.restore();
+          // 矢じり
+          ctx.fillStyle = COLORS[i];
+          ctx.beginPath();
+          ctx.moveTo(ex, ey);
+          ctx.lineTo(ex - ux * 9 - uy * 5, ey - uy * 9 + ux * 5);
+          ctx.lineTo(ex - ux * 9 + uy * 5, ey - uy * 9 - ux * 5);
+          ctx.closePath();
+          ctx.fill();
+        }
+      });
+
+      // 4. セントロイド（★）
+      centroids.forEach((c, i) => {
+        starPath(c.x, c.y, 14);
         ctx.fillStyle = COLORS[i];
         ctx.fill();
-
-        // 中央の白い×印
         ctx.strokeStyle = '#fff';
         ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(c.x - 3.5, c.y - 3.5);
-        ctx.lineTo(c.x + 3.5, c.y + 3.5);
-        ctx.moveTo(c.x + 3.5, c.y - 3.5);
-        ctx.lineTo(c.x - 3.5, c.y + 3.5);
         ctx.stroke();
       });
     }
 
-    // イベントリスナーの登録
     stepBtn.addEventListener('click', step);
     autoBtn.addEventListener('click', toggleAuto);
     resetBtn.addEventListener('click', reset);
     kSelect.addEventListener('change', reset);
 
-    // 初期描画
     reset();
   </script>
 </body>
