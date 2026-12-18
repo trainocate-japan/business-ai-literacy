@@ -182,24 +182,14 @@
       const k = Number(kSelect.value);
       const w = canvas.width;
       const h = canvas.height;
-      const pad = 60;
+      const pad = 15;
 
-      // 分かりやすいように、いくつかの塊（ガウス分布風）を作る
-      points = [];
-      const blobs = Array.from({ length: k }, () => ({
+      // データはキャンバス全体に完全ランダム（一様分布）で配置する
+      points = Array.from({ length: NUM_POINTS }, () => ({
         x: pad + Math.random() * (w - pad * 2),
-        y: pad + Math.random() * (h - pad * 2)
+        y: pad + Math.random() * (h - pad * 2),
+        cluster: -1
       }));
-      for (let i = 0; i < NUM_POINTS; i++) {
-        const b = blobs[i % k];
-        const rx = (Math.random() + Math.random() - 1) * 80;
-        const ry = (Math.random() + Math.random() - 1) * 80;
-        points.push({
-          x: Math.min(w - 15, Math.max(15, b.x + rx)),
-          y: Math.min(h - 15, Math.max(15, b.y + ry)),
-          cluster: -1
-        });
-      }
 
       centroids = [];
       phase = 'select';
